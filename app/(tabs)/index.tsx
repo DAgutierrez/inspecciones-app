@@ -4,8 +4,6 @@ import { StyleSheet, Text, TouchableOpacity, View } from "react-native";
 import { ThemedText } from "@/components/ThemedText";
 import { ThemedView } from "@/components/ThemedView";
 
-import { runOnJS } from "react-native-reanimated";
-
 const TARGET_MIN = 0.2;
 const TARGET_MAX = 0.35;
 const CENTER_TOL = 0.12;
@@ -92,10 +90,13 @@ export default function HomeScreen() {
   React.useEffect(() => {
     if (hasPermission) initializeModel();
   }, [hasPermission]);
-
+  let lastCall = 0;
   const frameProcessor1 = useFrameProcessor((frame) => {
     "worklet";
-    runOnJS(setCount)((prev) => prev + 1);
+    const now = Date.now();
+    if (now - lastCall < 100) return; // only call JS every 100ms
+    lastCall = now;
+    // Worklets.runOnJS(() => setCount(1));
   }, []);
 
   const frameProcessor = useFrameProcessor(
