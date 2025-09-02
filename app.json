@@ -48,10 +48,17 @@
           "cameraPermissionText": "La app necesita acceso a tu cámara",
           "enableMicrophonePermission": false
         }
-      ]
+      ],
+      "expo-asset"
     ],
     "experiments": {
       "typedRoutes": true
+    },
+    "extra": {
+      "router": {},
+      "eas": {
+        "projectId": "e5b0e162-d633-417d-ac9e-83405546cdb6"
+      }
     }
   }
 }

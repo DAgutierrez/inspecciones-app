@@ -1,29 +1,175 @@
-import React, { useRef } from "react";
+import React, { useRef, useState } from "react";
 import { StyleSheet, Text, TouchableOpacity, View } from "react-native";
 
 import { ThemedText } from "@/components/ThemedText";
 import { ThemedView } from "@/components/ThemedView";
 
+import { runOnJS } from "react-native-reanimated";
+
+const TARGET_MIN = 0.2;
+const TARGET_MAX = 0.35;
+const CENTER_TOL = 0.12;
+
+import { loadTensorflowModel, TensorflowModel } from "react-native-fast-tflite";
+
 import {
   Camera,
   useCameraDevice,
   useCameraPermission,
+  useFrameProcessor,
   type PhotoFile,
 } from "react-native-vision-camera";
+
+import { Canvas, Paint, Rect } from "@shopify/react-native-skia";
+import { useResizePlugin } from "vision-camera-resize-plugin";
+
+const MODEL_WIDTH = 320;
+const MODEL_HEIGHT = 320;
+
+const CLASS_NAMES = [
+  "person",
+  "bicycle",
+  "car",
+  "motorcycle",
+  "airplane",
+  "bus",
+  "train",
+  "truck",
+  "boat",
+  "traffic light",
+  "fire hydrant" /* ... hasta 90 clases ... */,
+];
+
+type DetectionResult = {
+  label: string;
+  confidence: number;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+};
+
+type Detection = {
+  box: [number, number, number, number]; // [ymin, xmin, ymax, xmax]
+  score: number;
+  classIndex: number;
+};
 
 export default function HomeScreen() {
   const cameraRef = useRef<Camera>(null);
   const device = useCameraDevice("back");
   const { hasPermission, requestPermission } = useCameraPermission();
   const [photo, setPhoto] = React.useState<PhotoFile | null>(null);
+  const [model, setModel] = useState<TensorflowModel | null>(null);
+  const [hint, setHint] = useState("Busca el vehículo");
+  const { resize } = useResizePlugin();
+  const [detections, setDetections] = useState<Detection[]>([]);
+  const [count, setCount] = useState(0);
+
+  type BoundingBox = {
+    left: number | bigint;
+    top: number | bigint;
+    right: number | bigint;
+    bottom: number | bigint;
+  };
+
+  const [boxes, setBoxes] = useState<BoundingBox[]>([]);
+
+  const initializeModel = async () => {
+    const loadedModel = await loadTensorflowModel(
+      require("../../assets/model/1.tflite")
+    );
+
+    setModel(loadedModel);
+  };
 
   React.useEffect(() => {
     (async () => {
-      if (!hasPermission) {
-        await requestPermission();
-      }
+      if (!hasPermission) await requestPermission();
     })();
-  }, [hasPermission, requestPermission]);
+  }, []);
+
+  React.useEffect(() => {
+    if (hasPermission) initializeModel();
+  }, [hasPermission]);
+
+  const frameProcessor1 = useFrameProcessor((frame) => {
+    "worklet";
+    runOnJS(setCount)((prev) => prev + 1);
+  }, []);
+
+  const frameProcessor = useFrameProcessor(
+    (frame) => {
+      "worklet";
+      if (model) {
+        if (!frame || !frame.width || !frame.height) return;
+        const resized = resize(frame, {
+          scale: {
+            width: 320,
+            height: 320,
+          },
+          pixelFormat: "rgba",
+          dataType: "uint8",
+        });
+
+        const tensor = new Uint8Array(1 * 320 * 320 * 3);
+        let tIndex = 0;
+        for (let i = 0; i < resized.length; i += 4) {
+          tensor[tIndex++] = resized[i]; // R
+          tensor[tIndex++] = resized[i + 1]; // G
+          tensor[tIndex++] = resized[i + 2]; // B
+        }
+
+        const outputs = model.runSync([tensor]);
+
+        const detected = [];
+
+        const detection_boxes = outputs[0];
+        const detection_classes = outputs[1];
+        const detection_scores = outputs[2];
+        const num_detections = outputs[3];
+        console.log(`Detected ${num_detections[0]} objects!`);
+
+        for (let i = 0; i < detection_boxes.length; i += 4) {
+          const confidence = detection_scores[i / 4];
+          if (confidence > 0.7) {
+            detected.push({
+              left: detection_boxes[i],
+              top: detection_boxes[i + 1],
+              right: Number(detection_boxes[i + 2]),
+              bottom: Number(detection_boxes[i + 3]),
+            });
+          }
+        }
+
+        setBoxes(detected);
+
+        //runOnJS(setBoxes)(detected);
+        // const dets: Detection[] = boxes[0]
+        //   .map((box, i) => {
+        //     const classScores = scores[0][i];
+        //     const maxScore = Math.max(...classScores);
+        //     const classIndex = classScores.indexOf(maxScore);
+        //     return {
+        //       box: box as [number, number, number, number],
+        //       score: maxScore,
+        //       classIndex,
+        //     };
+        //   })
+        //   .filter((det) => det.score > threshold);
+
+        // setDetections(dets);
+
+        // const detection_boxes = outputs[0];
+        // const detection_classes = outputs[1];
+        // const detection_scores = outputs[2];
+        // const num_detections = outputs[3];
+        // console.log(`Detected ${num_detections[0]} objects!`);
+        // console.log("prueba");
+      }
+    },
+    [model]
+  );
 
   if (!device) {
     return <Text>No hay cámara disponible</Text>;
@@ -41,6 +187,7 @@ export default function HomeScreen() {
   }
 
   const takePhoto = async () => {
+    console.log("foto");
     try {
       const result = await cameraRef.current?.takePhoto({
         flash: "off",
@@ -77,6 +224,7 @@ export default function HomeScreen() {
           ref={cameraRef}
           style={StyleSheet.absoluteFill}
           device={device}
+          frameProcessor={frameProcessor1}
           isActive={true}
           photo={true} // habilita captura de fotos
         />
@@ -87,6 +235,12 @@ export default function HomeScreen() {
           <Text style={styles.hint}>Alinea el vehículo dentro del marco</Text>
         </View>
       </ThemedView>
+
+      <Canvas style={StyleSheet.absoluteFill}>
+        <Rect x={100} y={150} width={150} height={100}>
+          <Paint color="blue" style="stroke" strokeWidth={5} />
+        </Rect>
+      </Canvas>
 
       <ThemedView
         id="action-container"
